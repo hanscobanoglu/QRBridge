@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QR File Transfer - Offline Dosya Aktarımı</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>📡 QR File Transfer</h1>
+      <p>İnternet, Bluetooth veya WiFi olmadan dosya aktarın. Sadece kamera ve QR kod.</p>
+    </header>
+
+    <div class="info-box">
+      <p>🔒 <strong>Tamamen Offline:</strong> Hiçbir veri sunucuya gitmez. Tüm işlem tarayıcınızda gerçekleşir.</p>
+    </div>
+
+    <div class="mode-grid">
+      <a href="sender.html" class="mode-card">
+        <div class="mode-icon">📤</div>
+        <h3>Gönderici (Sender)</h3>
+        <p>Dosya seçin ve QR kod olarak ekranda gösterin</p>
+      </a>
+
+      <a href="receiver.html" class="mode-card">
+        <div class="mode-icon">📥</div>
+        <h3>Alıcı (Receiver)</h3>
+        <p>Kameranızı açın ve QR kodları tarayın</p>
+      </a>
+    </div>
+
+    <div class="card" style="margin-top: 30px;">
+      <h2>🚀 Nasıl Kullanılır?</h2>
+      <ol style="padding-left: 20px; color: var(--text-secondary); line-height: 2;">
+        <li>Gönderici cihazda <strong>Sender</strong> modunu açın</li>
+        <li>Alıcı cihazda <strong>Receiver</strong> modunu açın</li>
+        <li>Gönderici dosyayı seçip "Başlat"a basın</li>
+        <li>Alıcı kamerayı QR kodlara doğru tutsun</li>
+        <li>Aktarım tamamlandığında dosya otomatik indirilir!</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>⚡ Teknik Özellikler</h2>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; color: var(--text-secondary);">
+        <div>📦 <strong>Sıkıştırma:</strong> Gzip</div>
+        <div>🎯 <strong>Hız:</strong> ~3-10 KB/s</div>
+        <div>📱 <strong>Platform:</strong> Tüm cihazlar</div>
+        <div>🔐 <strong>Güvenlik:</strong> Air-gapped</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QR File Transfer - Alıcı</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>📥 Alıcı</h1>
+      <p>Kameranızı QR kodlara doğru tutun</p>
+    </header>
+
+    <!-- STEP 1: Camera Setup -->
+    <div id="step1" class="card">
+      <h2>1. Kamerayı Başlat</h2>
+      <div class="info-box">
+        <p>📷 Gönderici cihazdaki QR kodları tarayın. Dosya otomatik olarak birleştirilecek ve indirilecektir.</p>
+      </div>
+      <div class="controls">
+        <button class="btn btn-primary" id="startBtn" onclick="startCamera()">📷 Kamerayı Başlat</button>
+      </div>
+      <div id="cameraError" style="display: none; margin-top: 15px; padding: 15px; background: rgba(231, 76, 60, 0.1); border-radius: 12px; color: var(--danger);">
+        ❌ Kamera erişimi reddedildi. Lütfen tarayıcı ayarlarından kamera izni verin.
+      </div>
+    </div>
+
+    <!-- STEP 2: Scanning -->
+    <div id="step2" class="card" style="display: none;">
+      <h2>2. QR Kodları Tarıyor</h2>
+      <div class="camera-container">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+        <div class="camera-overlay">
+          <div class="scan-region">
+            <div class="scan-line"></div>
+          </div>
+        </div>
+      </div>
+
+      <div style="text-align: center; margin-top: 20px;">
+        <div class="status status-scanning" id="scanStatus">
+          <span class="pulse">●</span> Tarama aktif...
+        </div>
+      </div>
+
+      <div class="progress-container" style="margin-top: 20px;">
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" id="progressBar"></div>
+        </div>
+        <div class="progress-text" id="progressText">0 / ? parça alındı</div>
+        <div class="progress-stats">
+          <span id="scanSpeed">Hız: -</span>
+          <span id="uniqueChunks">Benzersiz: 0</span>
+        </div>
+      </div>
+
+      <div id="chunksGrid" class="chunks-grid" style="display: none;"></div>
+
+      <div class="controls">
+        <button class="btn btn-secondary" id="pauseBtn" onclick="togglePause()">⏸️ Duraklat</button>
+        <button class="btn btn-danger" onclick="stopScanning()">⏹️ Durdur</button>
+      </div>
+    </div>
+
+    <!-- STEP 3: Complete -->
+    <div id="step3" class="card" style="display: none;">
+      <h2>✅ Aktarım Tamamlandı!</h2>
+      <div class="file-info" id="receivedFileInfo">
+        <div class="file-icon">📄</div>
+        <div class="file-details">
+          <h4 id="receivedFileName">-</h4>
+          <p id="receivedFileSize">-</p>
+        </div>
+      </div>
+      <div class="controls">
+        <a id="downloadLink" class="btn btn-primary" href="#" download>⬇️ Dosyayı İndir</a>
+        <button class="btn btn-secondary" onclick="resetAll()">🔄 Yeni Aktarım</button>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <div style="text-align: center; margin-top: 20px;">
+      <a href="index.html" class="btn btn-secondary">← Ana Sayfa</a>
+    </div>
+  </div>
+
+  <script>
+    // ==================== GLOBALS ====================
+    let video = document.getElementById('video');
+    let canvas = document.getElementById('canvas');
+    let canvasCtx = canvas.getContext('2d');
+    let stream = null;
+    let isScanning = false;
+    let isPaused = false;
+    let animationId = null;
+
+    let receivedChunks = new Map(); // index -> data
+    let totalChunks = null;
+    let scanStartTime = null;
+    let scanCount = 0;
+    let lastUniqueCount = 0;
+
+    const MAGIC = 'QF';
+
+    // CRC32 Table
+    const CRC32_TABLE = new Int32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let j = 0; j < 8; j++) {
+        c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      CRC32_TABLE[i] = c;
+    }
+
+    function crc32(bytes) {
+      let crc = -1;
+      for (let i = 0; i < bytes.length; i++) {
+        crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+      }
+      return (crc ^ -1) >>> 0;
+    }
+
+    // ==================== CAMERA ====================
+    async function startCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ 
+          video: { 
+            facingMode: 'environment',
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          } 
+        });
+
+        video.srcObject = stream;
+        await video.play();
+
+        document.getElementById('step1').style.display = 'none';
+        document.getElementById('step2').style.display = 'block';
+
+        isScanning = true;
+        isPaused = false;
+        scanStartTime = Date.now();
+        scanCount = 0;
+
+        // Set canvas size to match video
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+
+        scanLoop();
+
+      } catch (err) {
+        console.error('Camera error:', err);
+        document.getElementById('cameraError').style.display = 'block';
+      }
+    }
+
+    function scanLoop() {
+      if (!isScanning) return;
+
+      if (!isPaused && video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvasCtx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const imageData = canvasCtx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imageData.data, imageData.width, imageData.height, {
+          inversionAttempts: 'attemptBoth'
+        });
+
+        if (code) {
+          processQRCode(code.data);
+        }
+
+        scanCount++;
+        const elapsed = (Date.now() - scanStartTime) / 1000;
+        document.getElementById('scanSpeed').textContent = `Tarama: ${(scanCount / elapsed).toFixed(0)}/s`;
+      }
+
+      animationId = requestAnimationFrame(scanLoop);
+    }
+
+    // ==================== QR PROCESSING ====================
+    function processQRCode(data) {
+      try {
+        // Decode base64 packet
+        const packet = base64ToArrayBuffer(data);
+        if (!packet || packet.length < 14) return;
+
+        const textDecoder = new TextDecoder();
+        const magic = textDecoder.decode(packet.slice(0, 2));
+
+        if (magic !== MAGIC) {
+          // Try legacy format (plain JSON or raw data)
+          tryLegacyFormat(data);
+          return;
+        }
+
+        const index = new DataView(packet.buffer, 2, 4).getUint32(0, false);
+        const total = new DataView(packet.buffer, 6, 4).getUint32(0, false);
+        const storedCrc = new DataView(packet.buffer, 10, 4).getUint32(0, false);
+        const chunkData = packet.slice(14);
+
+        // Verify CRC
+        const computedCrc = crc32(chunkData);
+        if (computedCrc !== storedCrc) {
+          console.warn('CRC mismatch for chunk', index);
+          return;
+        }
+
+        // Store chunk
+        if (!receivedChunks.has(index)) {
+          receivedChunks.set(index, textDecoder.decode(chunkData));
+
+          if (totalChunks === null) {
+            totalChunks = total;
+            initChunksGrid(total);
+          }
+
+          updateChunkUI(index, true);
+          updateProgress();
+
+          // Check if complete
+          if (receivedChunks.size === totalChunks) {
+            setTimeout(() => finalizeTransfer(), 500);
+          }
+        }
+
+      } catch (err) {
+        console.error('QR processing error:', err);
+      }
+    }
+
+    function tryLegacyFormat(data) {
+      // Fallback for any plain text that might be a chunk
+      // Not used in normal operation
+    }
+
+    function base64ToArrayBuffer(base64) {
+      try {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // ==================== UI UPDATES ====================
+    function initChunksGrid(total) {
+      const grid = document.getElementById('chunksGrid');
+      grid.innerHTML = '';
+      grid.style.display = 'grid';
+
+      for (let i = 0; i < total; i++) {
+        const box = document.createElement('div');
+        box.className = 'chunk-box';
+        box.id = `chunk-${i}`;
+        box.title = `Parça ${i + 1}`;
+        grid.appendChild(box);
+      }
+    }
+
+    function updateChunkUI(index, received) {
+      const box = document.getElementById(`chunk-${index}`);
+      if (box) {
+        box.className = 'chunk-box received';
+      }
+    }
+
+    function updateProgress() {
+      if (!totalChunks) return;
+
+      const progress = (receivedChunks.size / totalChunks) * 100;
+      document.getElementById('progressBar').style.width = progress + '%';
+      document.getElementById('progressText').textContent = 
+        `${receivedChunks.size} / ${totalChunks} parça alındı`;
+
+      if (receivedChunks.size > lastUniqueCount) {
+        lastUniqueCount = receivedChunks.size;
+        document.getElementById('uniqueChunks').textContent = `Benzersiz: ${receivedChunks.size}`;
+      }
+    }
+
+    // ==================== FINALIZE ====================
+    function finalizeTransfer() {
+      isScanning = false;
+      if (animationId) cancelAnimationFrame(animationId);
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+      }
+
+      try {
+        // Sort chunks and combine
+        const sortedChunks = [];
+        for (let i = 0; i < totalChunks; i++) {
+          sortedChunks.push(receivedChunks.get(i));
+        }
+
+        const fullData = sortedChunks.join('');
+        const parts = fullData.split('|');
+
+        if (parts.length < 5) {
+          throw new Error('Geçersiz veri formatı');
+        }
+
+        const fileName = parts[0];
+        const mimeType = parts[1];
+        const compressedLength = parseInt(parts[2]);
+        const originalLength = parseInt(parts[3]);
+        const base64Data = parts.slice(4).join('|'); // In case data contains '|'
+
+        // Decode base64
+        const compressedBytes = base64ToArrayBuffer(base64Data);
+
+        // Decompress with pako
+        const decompressed = pako.ungzip(compressedBytes);
+
+        // Create blob and download link
+        const blob = new Blob([decompressed], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+
+        document.getElementById('receivedFileName').textContent = fileName;
+        document.getElementById('receivedFileSize').textContent = formatBytes(decompressed.length);
+
+        const downloadLink = document.getElementById('downloadLink');
+        downloadLink.href = url;
+        downloadLink.download = fileName;
+
+        document.getElementById('step2').style.display = 'none';
+        document.getElementById('step3').style.display = 'block';
+
+        // Auto download
+        setTimeout(() => {
+          downloadLink.click();
+        }, 1000);
+
+      } catch (err) {
+        console.error('Finalize error:', err);
+        alert('Dosya birleştirme hatası: ' + err.message);
+        resetAll();
+      }
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    // ==================== CONTROLS ====================
+    function togglePause() {
+      isPaused = !isPaused;
+      const btn = document.getElementById('pauseBtn');
+      const status = document.getElementById('scanStatus');
+
+      if (isPaused) {
+        btn.innerHTML = '▶️ Devam Et';
+        status.className = 'status status-waiting';
+        status.innerHTML = '⏸️ Duraklatıldı';
+      } else {
+        btn.innerHTML = '⏸️ Duraklat';
+        status.className = 'status status-scanning';
+        status.innerHTML = '<span class="pulse">●</span> Tarama aktif...';
+      }
+    }
+
+    function stopScanning() {
+      isScanning = false;
+      if (animationId) cancelAnimationFrame(animationId);
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+      }
+      resetAll();
+    }
+
+    function resetAll() {
+      isScanning = false;
+      isPaused = false;
+      if (animationId) cancelAnimationFrame(animationId);
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+      }
+
+      receivedChunks.clear();
+      totalChunks = null;
+      scanCount = 0;
+      lastUniqueCount = 0;
+
+      document.getElementById('step1').style.display = 'block';
+      document.getElementById('step2').style.display = 'none';
+      document.getElementById('step3').style.display = 'none';
+      document.getElementById('chunksGrid').style.display = 'none';
+      document.getElementById('chunksGrid').innerHTML = '';
+      document.getElementById('progressBar').style.width = '0%';
+      document.getElementById('progressText').textContent = '0 / ? parça alındı';
+      document.getElementById('scanSpeed').textContent = 'Hız: -';
+      document.getElementById('uniqueChunks').textContent = 'Benzersiz: 0';
+      document.getElementById('cameraError').style.display = 'none';
+      document.getElementById('startBtn').disabled = false;
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QR File Transfer - Gönderici</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>📤 Gönderici</h1>
+      <p>Dosyanızı QR kodlarla aktarın</p>
+    </header>
+
+    <!-- STEP 1: File Selection -->
+    <div id="step1" class="card">
+      <h2>1. Dosya Seçin</h2>
+      <div class="file-input-wrapper" id="dropZone">
+        <input type="file" id="fileInput" />
+        <div class="icon">📁</div>
+        <p style="font-size: 1.1rem; margin-bottom: 5px;">Dosyayı buraya sürükleyin veya tıklayın</p>
+        <p style="color: var(--text-secondary); font-size: 0.9rem;">JPG, PNG, PDF, MP3, ZIP ve daha fazlası</p>
+      </div>
+      <div id="fileInfo" class="file-info" style="display: none;">
+        <div class="file-icon">📄</div>
+        <div class="file-details">
+          <h4 id="fileName">-</h4>
+          <p id="fileSize">-</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- STEP 2: Settings -->
+    <div id="step2" class="card" style="display: none;">
+      <h2>2. Aktarım Ayarları</h2>
+      <div class="settings-grid">
+        <div class="setting-item">
+          <label>QR Kod Boyutu (px)</label>
+          <input type="number" id="qrSize" value="300" min="150" max="600" step="50">
+        </div>
+        <div class="setting-item">
+          <label>Hız (FPS)</label>
+          <select id="fps">
+            <option value="3">3 FPS (Yavaş - Güvenli)</option>
+            <option value="5">5 FPS (Orta)</option>
+            <option value="10" selected>10 FPS (Hızlı)</option>
+            <option value="15">15 FPS (Çok Hızlı)</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <label>QR Versiyon</label>
+          <select id="qrVersion">
+            <option value="15">v15 (~400 byte/QR)</option>
+            <option value="20" selected>v20 (~750 byte/QR)</option>
+            <option value="25">v25 (~1200 byte/QR)</option>
+          </select>
+        </div>
+      </div>
+      <div class="info-box">
+        <p id="transferEstimate">Tahmini süre hesaplanıyor...</p>
+      </div>
+      <div class="controls">
+        <button class="btn btn-primary" id="startBtn" onclick="startTransfer()">▶️ Aktarımı Başlat</button>
+        <button class="btn btn-secondary" onclick="resetAll()">🔄 Sıfırla</button>
+      </div>
+    </div>
+
+    <!-- STEP 3: Transfer -->
+    <div id="step3" class="card" style="display: none;">
+      <h2>3. QR Kodları Gösteriliyor</h2>
+      <div class="qr-container">
+        <div id="qrcode"></div>
+        <div class="progress-container">
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="progressBar"></div>
+          </div>
+          <div class="progress-text" id="progressText">0 / 0 parça</div>
+          <div class="progress-stats">
+            <span id="speedStat">Hız: -</span>
+            <span id="timeStat">Kalan: -</span>
+          </div>
+        </div>
+        <div class="status status-scanning" id="transferStatus">
+          <span class="pulse">●</span> Aktarım devam ediyor...
+        </div>
+      </div>
+      <div class="controls">
+        <button class="btn btn-secondary" id="pauseBtn" onclick="togglePause()">⏸️ Duraklat</button>
+        <button class="btn btn-danger" onclick="stopTransfer()">⏹️ Durdur</button>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <div style="text-align: center; margin-top: 20px;">
+      <a href="index.html" class="btn btn-secondary">← Ana Sayfa</a>
+    </div>
+  </div>
+
+  <script>
+    // ==================== GLOBALS ====================
+    let selectedFile = null;
+    let compressedData = null;
+    let chunks = [];
+    let currentIndex = 0;
+    let isPaused = false;
+    let isRunning = false;
+    let transferInterval = null;
+    let startTime = null;
+    let qrCodeObj = null;
+
+    const MAGIC = 'QF';
+
+    // CRC32 Table
+    const CRC32_TABLE = new Int32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let j = 0; j < 8; j++) {
+        c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      CRC32_TABLE[i] = c;
+    }
+
+    function crc32(bytes) {
+      let crc = -1;
+      for (let i = 0; i < bytes.length; i++) {
+        crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+      }
+      return (crc ^ -1) >>> 0;
+    }
+
+    // ==================== FILE HANDLING ====================
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+
+    fileInput.addEventListener('change', handleFileSelect);
+
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = 'var(--accent)';
+    });
+
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.style.borderColor = 'var(--border)';
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = 'var(--border)';
+      if (e.dataTransfer.files.length > 0) {
+        fileInput.files = e.dataTransfer.files;
+        handleFileSelect({ target: fileInput });
+      }
+    });
+
+    function handleFileSelect(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      selectedFile = file;
+      document.getElementById('fileName').textContent = file.name;
+      document.getElementById('fileSize').textContent = formatBytes(file.size);
+      document.getElementById('fileInfo').style.display = 'flex';
+      document.getElementById('step2').style.display = 'block';
+
+      updateEstimate();
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    // ==================== SETTINGS ====================
+    document.getElementById('qrVersion').addEventListener('change', updateEstimate);
+    document.getElementById('fps').addEventListener('change', updateEstimate);
+
+    function getChunkSize() {
+      const version = parseInt(document.getElementById('qrVersion').value);
+      // QR alphanumeric capacity (approximate safe values for base64)
+      const capacities = { 15: 500, 20: 950, 25: 1500 };
+      return capacities[version] || 950;
+    }
+
+    function updateEstimate() {
+      if (!selectedFile) return;
+
+      const chunkSize = getChunkSize();
+      const fps = parseInt(document.getElementById('fps').value);
+
+      // Estimate compressed size (roughly 60-80% of original for most files)
+      const estimatedCompressed = selectedFile.size * 0.7;
+      const base64Size = estimatedCompressed * 1.33;
+      const numChunks = Math.ceil(base64Size / chunkSize);
+      const seconds = numChunks / fps;
+
+      document.getElementById('transferEstimate').innerHTML = 
+        `📊 <strong>Tahmini:</strong> ~${numChunks} QR kod, ~${Math.ceil(seconds)} saniye ` +
+        `(~${formatBytes(estimatedCompressed)} sıkıştırılmış)`;
+    }
+
+    // ==================== COMPRESSION & CHUNKING ====================
+    async function prepareData() {
+      const arrayBuffer = await selectedFile.arrayBuffer();
+      const uint8 = new Uint8Array(arrayBuffer);
+
+      // Compress with pako (gzip)
+      const compressed = pako.gzip(uint8);
+
+      // Convert to base64
+      const base64 = arrayBufferToBase64(compressed);
+
+      // Add metadata header: filename|mimetype|compressed_length|original_length|data
+      const metadata = `${selectedFile.name}|${selectedFile.type || 'application/octet-stream'}|${compressed.length}|${uint8.length}`;
+      const fullData = metadata + '|' + base64;
+
+      // Chunk the data
+      const chunkSize = getChunkSize();
+      const totalChunks = Math.ceil(fullData.length / chunkSize);
+      chunks = [];
+
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * chunkSize;
+        const end = Math.min(start + chunkSize, fullData.length);
+        const chunkData = fullData.substring(start, end);
+
+        // Build binary packet
+        const indexBytes = new Uint8Array(4);
+        const totalBytes = new Uint8Array(4);
+        const crcBytes = new Uint8Array(4);
+
+        new DataView(indexBytes.buffer).setUint32(0, i, false);
+        new DataView(totalBytes.buffer).setUint32(0, totalChunks, false);
+
+        const textEncoder = new TextEncoder();
+        const dataBytes = textEncoder.encode(chunkData);
+        const crc = crc32(dataBytes);
+        new DataView(crcBytes.buffer).setUint32(0, crc, false);
+
+        // Combine: MAGIC + INDEX + TOTAL + CRC32 + DATA
+        const magicBytes = textEncoder.encode(MAGIC);
+        const packet = new Uint8Array(magicBytes.length + indexBytes.length + totalBytes.length + crcBytes.length + dataBytes.length);
+
+        let offset = 0;
+        packet.set(magicBytes, offset); offset += magicBytes.length;
+        packet.set(indexBytes, offset); offset += indexBytes.length;
+        packet.set(totalBytes, offset); offset += totalBytes.length;
+        packet.set(crcBytes, offset); offset += crcBytes.length;
+        packet.set(dataBytes, offset);
+
+        // Base64 encode the entire packet for QR
+        const packetBase64 = arrayBufferToBase64(packet);
+        chunks.push(packetBase64);
+      }
+
+      return totalChunks;
+    }
+
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const len = bytes.byteLength;
+      for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    // ==================== TRANSFER ====================
+    async function startTransfer() {
+      if (!selectedFile) return;
+
+      document.getElementById('startBtn').disabled = true;
+      document.getElementById('startBtn').textContent = '⏳ Hazırlanıyor...';
+
+      try {
+        await prepareData();
+
+        document.getElementById('step1').style.display = 'none';
+        document.getElementById('step2').style.display = 'none';
+        document.getElementById('step3').style.display = 'block';
+
+        currentIndex = 0;
+        isPaused = false;
+        isRunning = true;
+        startTime = Date.now();
+
+        // Initialize QR code
+        const qrSize = parseInt(document.getElementById('qrSize').value);
+        const qrcodeDiv = document.getElementById('qrcode');
+        qrcodeDiv.innerHTML = '';
+        qrCodeObj = new QRCode(qrcodeDiv, {
+          width: qrSize,
+          height: qrSize,
+          colorDark: '#000000',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+
+        const fps = parseInt(document.getElementById('fps').value);
+        const intervalMs = 1000 / fps;
+
+        transferInterval = setInterval(() => {
+          if (!isPaused && isRunning) {
+            showNextChunk();
+          }
+        }, intervalMs);
+
+        // Show first chunk immediately
+        showNextChunk();
+
+      } catch (err) {
+        alert('Hata: ' + err.message);
+        document.getElementById('startBtn').disabled = false;
+        document.getElementById('startBtn').textContent = '▶️ Aktarımı Başlat';
+      }
+    }
+
+    function showNextChunk() {
+      if (currentIndex >= chunks.length) {
+        currentIndex = 0; // Loop back to beginning for redundancy
+      }
+
+      const chunk = chunks[currentIndex];
+      qrCodeObj.clear();
+      qrCodeObj.makeCode(chunk);
+
+      // Update progress
+      const progress = ((currentIndex + 1) / chunks.length) * 100;
+      document.getElementById('progressBar').style.width = progress + '%';
+      document.getElementById('progressText').textContent = 
+        `${currentIndex + 1} / ${chunks.length} parça (Döngü: ${Math.floor(currentIndex / chunks.length) + 1}x)`;
+
+      // Update speed stats
+      const elapsed = (Date.now() - startTime) / 1000;
+      const speed = (currentIndex / elapsed).toFixed(1);
+      document.getElementById('speedStat').textContent = `Hız: ${speed} QR/s`;
+
+      currentIndex++;
+    }
+
+    function togglePause() {
+      isPaused = !isPaused;
+      const btn = document.getElementById('pauseBtn');
+      const status = document.getElementById('transferStatus');
+
+      if (isPaused) {
+        btn.innerHTML = '▶️ Devam Et';
+        status.className = 'status status-waiting';
+        status.innerHTML = '⏸️ Duraklatıldı';
+      } else {
+        btn.innerHTML = '⏸️ Duraklat';
+        status.className = 'status status-scanning';
+        status.innerHTML = '<span class="pulse">●</span> Aktarım devam ediyor...';
+      }
+    }
+
+    function stopTransfer() {
+      isRunning = false;
+      if (transferInterval) {
+        clearInterval(transferInterval);
+        transferInterval = null;
+      }
+      resetAll();
+    }
+
+    function resetAll() {
+      selectedFile = null;
+      compressedData = null;
+      chunks = [];
+      currentIndex = 0;
+      isPaused = false;
+      isRunning = false;
+
+      if (transferInterval) {
+        clearInterval(transferInterval);
+        transferInterval = null;
+      }
+
+      fileInput.value = '';
+      document.getElementById('fileInfo').style.display = 'none';
+      document.getElementById('step1').style.display = 'block';
+      document.getElementById('step2').style.display = 'none';
+      document.getElementById('step3').style.display = 'none';
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('startBtn').textContent = '▶️ Aktarımı Başlat';
+      document.getElementById('progressBar').style.width = '0%';
+      document.getElementById('qrcode').innerHTML = '';
+    }
+  </script>
+</body>
+</html>
