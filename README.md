@@ -1,146 +1,155 @@
 # 📡 QR File Transfer
 
-> **İnternet, Bluetooth, WiFi veya herhangi bir ağ bağlantısı kullanmadan**, QR kodlar aracılığıyla dosya aktarımı yapan tamamen offline çalışan web uygulaması.
+# QRBridge
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Platform](https://img.shields.io/badge/Platform-All%20Devices-blue)](https://github.com)
-[![Offline](https://img.shields.io/badge/Works%20Offline-Yes-success)](https://github.com)
+> **Cross-platform offline file transfer using only QR codes. No Internet. No Bluetooth. No Wi-Fi.**
 
----
+## Overview
 
-## 🎯 Nasıl Çalışır?
+QRBridge is an open-source project that aims to transfer files between devices using nothing but QR codes and a camera.
 
-Bu uygulama, dosyaları **optik veri aktarımı** prensibiyle gönderir:
+Unlike traditional file-sharing solutions, QRBridge does **not** require:
 
-1. **Gönderici** dosyayı seçer
-2. Dosya önce **gzip** ile sıkıştırılır, sonra **base64** ile kodlanır
-3. Veri küçük parçalara bölünür ve her parça bir **QR kod** olarak ekranda gösterilir
-4. QR kodlar saniyede 5-15 kare hızla değişir (film şeridi gibi)
-5. **Alıcı** cihaz kamerasıyla bu QR kodları tarar
-6. Tüm parçalar birleştirilir, çözülür ve orijinal dosya indirilir
+* Internet connection
+* Wi-Fi
+* Bluetooth
+* NFC
+* USB cable
+* Local network
 
-> 🔒 **Tamamen Offline**: Aktarım sırasında hiçbir veri sunucuya gitmez. Tüm işlem tarayıcı içinde gerçekleşir.
+The sender converts a file into a sequence of high-density QR codes, while the receiver scans them and reconstructs the original file with integrity verification.
 
 ---
 
-## ⚡ Teknik Özellikler
+## Vision
 
-| Özellik | Değer |
-|---------|-------|
-| **Aktarım Hızı** | ~3-10 KB/s (QR boyutuna ve FPS'ye bağlı) |
-| **Maksimum Dosya Boyutu** | Sınırsız (pratikte 10MB+ test edildi) |
-| **Sıkıştırma** | Gzip (pako.js) |
-| **Hata Düzeltme** | QR kodların dahili Reed-Solomon ECC |
-| **Platform** | iOS, Android, Windows, macOS, Linux |
-| **Tarayıcı** | Chrome, Firefox, Safari, Edge |
+Create the fastest, most reliable, and truly offline QR-based file transfer system that works across every major platform.
 
----
+Supported file types include (but are not limited to):
 
-## 🚀 Kullanım
+* Images (JPG, PNG, GIF, WebP)
+* PDF documents
+* Audio files
+* Video files
+* ZIP archives
+* Office documents
+* Text files
+* Any binary file
 
-### 1. GitHub Pages ile (Kolay)
-
-1. [GitHub Pages Linki](https://yourusername.github.io/qr-file-transfer/) üzerinden uygulamayı açın
-2. Gönderici cihazda **Sender** modunu seçin
-3. Alıcı cihazda **Receiver** modunu seçin
-4. Gönderici dosyayı yükleyip "Start Transfer"e basın
-5. Alıcı kamerayı QR kodlara doğru tutsun
-6. Aktarım tamamlandığında dosya otomatik indirilir
-
-### 2. Lokal Kullanım (Tamamen Offline)
-
-```bash
-git clone https://github.com/yourusername/qr-file-transfer.git
-cd qr-file-transfer
-# index.html'i tarayıcıda açın
-```
+If a file can be represented as bytes, it should be transferable.
 
 ---
 
-## 📁 Repo Yapısı
+## How It Works
 
-```
-qr-file-transfer/
-├── index.html          # Ana sayfa / Mod seçimi
-├── sender.html         # Gönderici arayüzü
-├── receiver.html       # Alıcı arayüzü
-├── css/
-│   └── style.css       # Stil dosyası
-├── js/
-│   ├── qrcode.min.js   # QR kod üretici
-│   ├── jsQR.js         # QR kod okuyucu
-│   └── pako.min.js     # Gzip sıkıştırma
-└── README.md
-```
+1. Select a file.
+2. Compress it (optional).
+3. Generate a SHA-256 checksum.
+4. Split the file into chunks.
+5. Apply error correction.
+6. Encode each chunk into a QR code.
+7. Display QR codes as a high-speed animated sequence.
+8. Scan the sequence on another device.
+9. Reassemble the chunks.
+10. Verify file integrity.
+11. Save an exact copy of the original file.
 
 ---
 
-## 🔬 Teknik Detaylar
+## Core Technologies
 
-### Veri Formatı
+This project explores and evaluates technologies such as:
 
-Her QR kod şu yapıyı taşır (Base64 encoded):
-
-```
-[MAGIC:2][INDEX:4][TOTAL:4][CRC32:4][DATA:N]
-```
-
-- **MAGIC**: "QF" (QR File) tanımlayıcı
-- **INDEX**: Parça numarası (0-based)
-- **TOTAL**: Toplam parça sayısı
-- **CRC32**: Veri bütünlüğü kontrolü
-- **DATA**: Sıkıştırılmış dosya parçası
-
-### QR Kapasite Optimizasyonu
-
-| QR Versiyon | ECC Seviyesi | Ham Kapasite | Etkin Veri |
-|-------------|-------------|--------------|------------|
-| v15 | Medium | ~566 chars | ~400 bytes |
-| v20 | Medium | ~1052 chars | ~750 bytes |
-| v25 | Medium | ~1666 chars | ~1200 bytes |
-
-> Varsayılan olarak **v20 Medium ECC** kullanılır. Bu, ortalama kamera kalitesiyle güvenli okuma ve iyi veri hızı sağlar.
-
-### Aktarım Hızı Hesabı
-
-```
-Hız = Chunk_Size × FPS
-
-Örnek: 750 byte × 10 FPS = 7,500 byte/s ≈ 7.3 KB/s
-1MB dosya (sıkıştırılmış ~400KB) ≈ 55 saniye
-```
+* High-Density QR Codes
+* Animated QR Sequences
+* Multi-frame QR Transmission
+* Reed-Solomon Error Correction
+* Fountain Codes (LT / Raptor)
+* Adaptive QR Density
+* Chunk Ordering
+* CRC Validation
+* SHA-256 Integrity Verification
+* Camera Performance Optimization
+* Low-Light Scanning
+* Cross-Platform Encoding
+* Large File Transfer Optimization
 
 ---
 
-## 🛡️ Güvenlik
+## Cross-Platform Support
 
-- **Zero-Knowledge**: Veriler hiçbir sunucuya ulaşmaz
-- **Air-Gapped**: İnternet bağlantısı olmayan ortamlarda çalışır
-- **Yerel İşlem**: Tüm şifreleme/çözme tarayıcıda yapılır
+The long-term goal is to support:
 
----
+* Android
+* iOS
+* Windows
+* macOS
+* Linux
+* Web (PWA)
 
-## 🌐 Tarayıcı Desteği
-
-| Tarayıcı | Gönderici | Alıcı (Kamera) |
-|----------|-----------|----------------|
-| Chrome | ✅ | ✅ |
-| Firefox | ✅ | ✅ |
-| Safari | ✅ | ✅ |
-| Edge | ✅ | ✅ |
-| Mobile Chrome | ✅ | ✅ |
-| Mobile Safari | ✅ | ✅ |
+One protocol, multiple platforms.
 
 ---
 
-## 📜 Lisans
+## Project Goals
 
-MIT License - Detaylar için [LICENSE](LICENSE) dosyasına bakın.
+* Reliable offline file transfer
+* Maximum transfer speed
+* Automatic recovery from missed QR frames
+* Secure integrity verification
+* Open protocol specification
+* Clean and modular architecture
+* Developer-friendly API
 
 ---
 
-## 🙏 Teşekkürler
+## Future Roadmap
 
-- [QRCode.js](https://github.com/davidshimjs/qrcodejs) - QR kod üretimi
-- [jsQR](https://github.com/cozmo/jsQR) - QR kod tarama
-- [Pako](https://github.com/nodeca/pako) - Gzip sıkıştırma
+* End-to-end encryption
+* Resume interrupted transfers
+* Adaptive frame rate
+* Multi-threaded encoding
+* Hardware acceleration
+* QR compression optimization
+* Support for transferring files larger than 1 GB
+* Native SDKs for multiple programming languages
+
+---
+
+## Why QRBridge?
+
+Most file-sharing applications rely on wireless connectivity.
+
+QRBridge removes that dependency entirely.
+
+If two devices can see each other's screens through a camera, they can exchange files.
+
+Anywhere.
+
+Anytime.
+
+Completely offline.
+
+---
+
+## Open Source
+
+QRBridge is an open-source research and development project.
+
+Contributions are welcome.
+
+Whether you're interested in computer vision, QR encoding, error correction algorithms, compression, cryptography, or cross-platform development, your ideas and pull requests are greatly appreciated.
+
+---
+
+## Project Status
+
+🚧 Early Research & Development
+
+The project is currently in the design and architecture phase.
+
+---
+
+## License
+
+MIT License
